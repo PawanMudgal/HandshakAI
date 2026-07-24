@@ -50,6 +50,51 @@ $ uv lock --index pytorch=https://download.pytorch.org/whl/cpu
 $ UV_INDEX=pytorch=https://download.pytorch.org/whl/cpu uv lock
 ```
 
+## Proxy indexes
+
+Proxy indexes are ordinary `[[tool.uv.index]]` entries. Set `proxy-for` to the name of the canonical
+index. The proxy's `url` provides its Simple API, and its required `artifact-base-url` provides the
+prefix from which it serves distributions.
+
+For example, to access PyPI through a proxy:
+
+```toml
+[[tool.uv.index]]
+name = "pypi-proxy"
+url = "https://proxy.example.com/simple/"
+artifact-base-url = "https://proxy.example.com/files/"
+proxy-for = "pypi"
+```
+
+PyPI does not need to be configured separately. uv uses its default Simple API and artifact base,
+`https://pypi.org/simple/` and `https://files.pythonhosted.org/packages/`, as the canonical index.
+
+uv queries the proxy when resolving dependencies and downloads distributions from the proxy, but
+records PyPI's canonical index and distribution URLs in the lockfile. When installing from an
+existing lockfile, uv maps canonical distribution URLs back to the proxy without querying its Simple
+API. Authentication and caching use the proxy's physical URLs.
+
+To proxy a different index, define the canonical index with its own name and artifact base:
+
+```toml
+[[tool.uv.index]]
+name = "private"
+url = "https://packages.example.com/simple/"
+artifact-base-url = "https://downloads.example.com/packages/"
+
+[[tool.uv.index]]
+name = "private-proxy"
+url = "https://proxy.example.com/simple/"
+artifact-base-url = "https://proxy.example.com/files/"
+proxy-for = "private"
+```
+
+An index can have at most one proxy. Distribution URLs must preserve the same suffix under the
+canonical and proxy artifact bases. For example,
+`https://downloads.example.com/packages/example/package.whl` maps to
+`https://proxy.example.com/files/example/package.whl`. Proxies that reorganize distribution paths
+cannot be configured with an artifact base.
+
 ## Pinning a package to an index
 
 A package can be pinned to a specific index by specifying the index in its `tool.uv.sources` entry.
