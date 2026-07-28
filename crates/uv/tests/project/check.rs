@@ -1,5 +1,8 @@
 use std::process::Command;
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
 use anyhow::Result;
 use assert_cmd::assert::OutputAssertExt;
 use assert_fs::prelude::*;
@@ -60,6 +63,85 @@ fn check_project() -> Result<()> {
     Ok(())
 }
 
+/// Probe explicitly supplied ty executables before selecting version-dependent arguments.
+#[cfg(unix)]
+#[test]
+fn check_probes_ty_from_environment() -> Result<()> {
+    let context = uv_test::test_context!("3.12");
+    context
+        .temp_dir
+        .child("pyproject.toml")
+        .write_str(indoc! {r#"
+            [project]
+            name = "project"
+            version = "0.1.0"
+            requires-python = ">=3.12"
+            dependencies = []
+        "#})?;
+    context.temp_dir.child("main.py").write_str("value = 1\n")?;
+
+    let ty_path = context.temp_dir.child("ty");
+    ty_path.write_str(indoc! {r#"
+        #!/bin/sh
+        if [ "$1" = "--version" ]; then
+            echo "ty ${TY_TEST_VERSION}"
+            exit 0
+        fi
+
+        for argument in "$@"; do
+            if [ "$argument" = "--exclude-scripts" ]; then
+                if [ "${TY_TEST_VERSION}" = "0.0.63" ]; then
+                    echo "unexpected --exclude-scripts" >&2
+                    exit 1
+                fi
+                echo "All checks passed!"
+                exit 0
+            fi
+        done
+
+        if [ "${TY_TEST_VERSION}" = "0.0.64" ]; then
+            echo "missing --exclude-scripts" >&2
+            exit 1
+        fi
+        echo "All checks passed!"
+    "#})?;
+    fs_err::set_permissions(ty_path.path(), std::fs::Permissions::from_mode(0o755))?;
+
+    uv_snapshot!(
+        context.filters(),
+        context
+            .check()
+            .env(EnvVars::TY, ty_path.path())
+            .env("TY_TEST_VERSION", "0.0.63"),
+        @"
+        exit_code: 0 (success)
+        ----- stdout -----
+        All checks passed!
+
+        ----- stderr -----
+        warning: `uv check` is experimental and may change without warning. Pass `--preview-features check-command` to disable this warning.
+        "
+    );
+
+    uv_snapshot!(
+        context.filters(),
+        context
+            .check()
+            .env(EnvVars::TY, ty_path.path())
+            .env("TY_TEST_VERSION", "0.0.64"),
+        @"
+        exit_code: 0 (success)
+        ----- stdout -----
+        All checks passed!
+
+        ----- stderr -----
+        warning: `uv check` is experimental and may change without warning. Pass `--preview-features check-command` to disable this warning.
+        "
+    );
+
+    Ok(())
+}
+
 /// Check PEP 723 scripts only when explicitly selected, not as part of a workspace member.
 #[test]
 fn check_workspace_excludes_pep723_scripts() -> Result<()> {
@@ -111,6 +193,20 @@ fn check_workspace_excludes_pep723_scripts() -> Result<()> {
     ----- stderr -----
     warning: `uv check` is experimental and may change without warning. Pass `--preview-features check-command` to disable this warning.
     "#);
+
+    uv_snapshot!(
+        context.filters(),
+        workspace_check(&context).arg("--ty-version").arg("0.0.64"),
+        @r#"
+        exit_code: 1 (failure)
+        ----- stdout -----
+        main.py:1:14: error[invalid-assignment] Object of type `Literal["project"]` is not assignable to `int`
+        Found 1 diagnostic
+
+        ----- stderr -----
+        warning: `uv check` is experimental and may change without warning. Pass `--preview-features check-command` to disable this warning.
+        "#
+    );
 
     uv_snapshot!(context.filters(), workspace_check(&context).arg("--package").arg("member"), @r#"
     exit_code: 1 (failure)

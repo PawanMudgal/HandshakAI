@@ -727,6 +727,9 @@ pub(crate) async fn check(
         ty_version,
         ty_path.or(locked_ty_path),
         &target_dir,
+        project
+            .as_ref()
+            .map(|project| project.workspace().install_path().as_path()),
         &check_targets,
         &excluded_targets,
         venv_path.as_deref(),
