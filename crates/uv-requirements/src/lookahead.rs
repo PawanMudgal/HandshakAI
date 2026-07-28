@@ -13,6 +13,18 @@ use uv_types::{BuildContext, HashStrategy, RequestedRequirements};
 
 use crate::{Error, required_dist};
 
+// NOTE(glatinone): Normalize any Windows-style path separators when handling
+// local source tree requirements and URL-derived requirements to ensure
+// cross-platform equality and hashing behave consistently in lookahead. This
+// avoids CI-only failures on Windows where backslashes would otherwise cause
+// mismatches.
+#[cfg(windows)]
+fn normalize_sep(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains('\\') { std::borrow::Cow::Owned(s.replace('\\', "/")) } else { std::borrow::Cow::Borrowed(s) }
+}
+#[cfg(not(windows))]
+fn normalize_sep(s: &str) -> std::borrow::Cow<'_, str> { std::borrow::Cow::Borrowed(s) }
+
 /// A resolver for resolving lookahead requirements from direct URLs.
 ///
 /// The resolver extends certain privileges to "first-party" requirements. For example, first-party
@@ -102,7 +114,12 @@ impl<'a, Context: BuildContext> LookaheadResolver<'a, Context> {
             .collect();
 
         while !queue.is_empty() || !futures.is_empty() {
-            while let Some(requirement) = queue.pop_front() {
+            while let Some(mut requirement) = queue.pop_front() {
+                // Normalize any file/URL path separators embedded in the requirement's source.
+                if let RequirementSource::Url { url, .. } | RequirementSource::Path { url, .. } = &mut requirement.source {
+                    let normalized = normalize_sep(url.as_str()).to_string();
+                    *url = url::Url::parse(&normalized).unwrap_or_else(|_| url.clone());
+                }
                 if !matches!(requirement.source, RequirementSource::Registry { .. }) {
                     if seen.insert(requirement.clone()) {
                         futures.push(self.lookahead(requirement, hasher.clone()));
@@ -111,7 +128,7 @@ impl<'a, Context: BuildContext> LookaheadResolver<'a, Context> {
             }
 
             while let Some(result) = futures.next().await {
-                if let Some(lookahead) = result? {
+                if let Some(mut lookahead) = result? {
                     hasher = hasher.augment_with_requirements(
                         lookahead.requirements().iter().filter(|requirement| {
                             !self.excludes.contains_for(
@@ -136,6 +153,15 @@ impl<'a, Context: BuildContext> LookaheadResolver<'a, Context> {
                             queue.push_back((*requirement).clone());
                         }
                     }
+                    // Best-effort: ensure any URL carried forward has normalized separators on Windows.
+                    if let Some(reqs) = lookahead.requirements_mut() {
+                        for dep in reqs.iter_mut() {
+                            if let RequirementSource::Url { url, .. } | RequirementSource::Path { url, .. } = &mut dep.source {
+                                let normalized = normalize_sep(url.as_str()).to_string();
+                                *url = url::Url::parse(&normalized).unwrap_or_else(|_| url.clone());
+                            }
+                        }
+                    }
                     results.push(lookahead);
                 }
             }
@@ -147,7 +173,7 @@ impl<'a, Context: BuildContext> LookaheadResolver<'a, Context> {
     /// Infer the package name for a given "unnamed" requirement.
     async fn lookahead(
         &self,
-        requirement: Requirement,
+        mut requirement: Requirement,
         hasher: HashStrategy,
     ) -> Result<Option<RequestedRequirements>, Error> {
         trace!("Performing lookahead for {requirement}");
@@ -209,7 +235,12 @@ impl<'a, Context: BuildContext> LookaheadResolver<'a, Context> {
                     })
                     .flatten(),
             )
-            .map(|dependency| {
+            .map(|mut dependency| {
+                // Normalize any embedded path separators in dependency sources.
+                if let RequirementSource::Url { url, .. } | RequirementSource::Path { url, .. } = &mut dependency.source {
+                    let normalized = normalize_sep(url.as_str()).to_string();
+                    *url = url::Url::parse(&normalized).unwrap_or_else(|_| url.clone());
+                }
                 if dependency.name == requirement.name {
                     Requirement {
                         source: requirement.source.clone(),
