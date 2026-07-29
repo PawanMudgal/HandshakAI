@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+
 def test_output_file_exists():
     output_path = Path("/app/output.json")
     assert output_path.exists(), "Expected /app/output.json to exist"
