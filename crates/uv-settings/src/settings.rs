@@ -754,6 +754,18 @@ pub struct ResolverInstallerSchema {
     /// If an index is marked as `default = true`, it will be moved to the end of the prioritized list, such that it is
     /// given the lowest priority when resolving packages. Additionally, marking an index as default will disable the
     /// PyPI default index.
+    ///
+    /// An index can proxy a named canonical index with `proxy-for`. Set `artifact-base-url` to
+    /// the proxy's artifact URL prefix so uv can translate between physical download URLs and
+    /// canonical artifact URLs. PyPI and its canonical artifact URL prefix are implicit:
+    ///
+    /// ```toml
+    /// [[tool.uv.index]]
+    /// name = "socket"
+    /// url = "https://proxy.example.com/simple/"
+    /// artifact-base-url = "https://proxy.example.com/files/"
+    /// proxy-for = "pypi"
+    /// ```
     #[option(
         default = "\"[]\"",
         value_type = "dict",
